@@ -5,6 +5,7 @@ import json
 import hashlib
 import urllib.parse
 import urllib.request
+import http.cookiejar
 import feedparser
 from google import genai
 from google.genai import types
@@ -64,31 +65,54 @@ def generate_topic_hash(league: str, targets: list[str], category: str, title: s
 def clean_html(raw_html: str) -> str:
     return re.sub(r"<[^>]+>", " ", raw_html or "").strip()
 
-def extract_og_image(article_url: str) -> str | None:
-    """記事URL（Googleニュースのリダイレクト先を含む）から og:image を抽出する"""
+def is_valid_news_image(url: str) -> bool:
+    if not url or not url.startswith("http"):
+        return False
+    blocked = ["googleusercontent.com", "gstatic.com", "google.com/images", "favicon", "logo", "icon", "blank.gif"]
+    lower = url.lower()
+    return not any(b in lower for b in blocked)
+
+def extract_og_image(article_url: str, fallback_img: str | None = None) -> str | None:
+    """記事URL（Googleニュースのリダイレクト・JS遷移を含む）から掲載画像を抽出する"""
+    if fallback_img and is_valid_news_image(fallback_img):
+        return fallback_img
     if not article_url:
         return None
+
+    cj = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    opener.addheaders = [
+        ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
+        ("Accept-Language", "ja,en-US;q=0.9,en;q=0.8")
+    ]
+
     try:
-        req = urllib.request.Request(
-            article_url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-            }
-        )
-        with urllib.request.urlopen(req, timeout=3.5) as resp:
-            html = resp.read(150000).decode("utf-8", errors="ignore")
+        with opener.open(article_url, timeout=4.0) as resp:
+            final_url = resp.geturl()
+            html = resp.read(200000).decode("utf-8", errors="ignore")
+
+        # Googleニュースの中間ページに留まっている場合、ページ内の元記事URLを探して再取得
+        if "news.google.com" in final_url:
+            m_redirect = re.search(r'data-n-au=["\'](https?://[^"\']+)["\']', html)
+            if not m_redirect:
+                m_redirect = re.search(r'<a[^>]+href=["\'](https?://(?!news\.google\.com)[^"\']+)["\']', html)
+            if m_redirect:
+                target_url = m_redirect.group(1)
+                with opener.open(target_url, timeout=4.0) as resp2:
+                    final_url = resp2.geturl()
+                    html = resp2.read(200000).decode("utf-8", errors="ignore")
 
         patterns = [
             r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
             r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
-            r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)["\']'
+            r'<meta[^>]+name=["\']twitter:image(?::src)?["\'][^>]+content=["\']([^"\']+)["\']',
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']twitter:image(?::src)?["\']'
         ]
         for pat in patterns:
             m = re.search(pat, html, re.IGNORECASE)
             if m:
-                img_url = m.group(1).strip()
-                # Googleニュースのデフォルトロゴやアイコンは除外
-                if img_url.startswith("http") and "googleusercontent.com" not in img_url and "gstatic.com" not in img_url:
+                img_url = urllib.parse.urljoin(final_url, m.group(1).strip())
+                if is_valid_news_image(img_url):
                     return img_url
     except Exception:
         pass
@@ -103,11 +127,23 @@ def fetch_rss_articles(keywords: list[str]) -> list[dict]:
         rss_url = f"https://news.google.com/rss/search?q={encoded_q}&hl=ja&gl=JP&ceid=JP:ja"
         feed = feedparser.parse(rss_url)
         for entry in feed.entries[:15]:
-            snippet = clean_html(getattr(entry, "summary", ""))
+            raw_summary = getattr(entry, "summary", "")
+            snippet = clean_html(raw_summary)
+
+            # RSS内のimgタグやmedia_contentから画像候補を拾う
+            rss_img = None
+            if hasattr(entry, "media_content") and entry.media_content:
+                rss_img = entry.media_content[0].get("url")
+            if not rss_img:
+                m_img = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', raw_summary)
+                if m_img:
+                    rss_img = m_img.group(1)
+
             articles.append({
                 "title": entry.title,
                 "snippet": snippet[:400],
                 "link": entry.link,
+                "rss_img": rss_img if is_valid_news_image(rss_img or "") else None,
                 "source": entry.source.title if hasattr(entry, "source") else "News"
             })
     return articles
@@ -115,6 +151,12 @@ def fetch_rss_articles(keywords: list[str]) -> list[dict]:
 def curate_with_gemini(league: str, keywords: list[str], raw_articles: list[dict]) -> list[dict]:
     if not raw_articles:
         return []
+
+    # AIへ渡す軽量リスト（トークン節約）
+    ai_input = [
+        {"title": a["title"], "snippet": a["snippet"], "link": a["link"], "source": a["source"]}
+        for a in raw_articles
+    ]
 
     prompt = f"""
 あなたはユーザー専用のスポーツ編集者です。
@@ -137,15 +179,15 @@ def curate_with_gemini(league: str, keywords: list[str], raw_articles: list[dict
 6. **category が "score"（試合結果）の場合の重要指示**：
    記事タイトルやスニペットから読み取れる試合詳細を `score_data` に可能な限り詳しく格納すること（推測や捏造は厳禁。記事に記載がない配列は空配列 `[]` にする）：
    - `home_team` / `away_team` / `home_score` / `away_score`: チーム名と最終スコア
-   - `period_scores`: クォーター別や前後半・イニング別の経過（例: `["1Q: 22-18", "2Q: 25-24", ...]` や `["前半: 1-0", "後半: 2-1"]`）
-   - `scoring_plays`: 得点選手・得点時間・得点シーンの詳細（例: `["前半23分 久保建英（右サイドからカットインし左足シュート）", "3回裏 岡林勇希（右中間へ適時三塁打）"]`）
+   - `period_scores`: クォーター別や前後半・イニング別の経過
+   - `scoring_plays`: 得点選手・得点時間・得点シーンの詳細
    - `starting_lineup`: 判明しているスタメン選手一覧
    - `substitutions`: 交代選手情報
    - `box_score`: バスケットボール（bleague / nba）の場合の主要選手ボックススコア配列（`player`, `pts`, `reb`, `ast`, `fg` を格納）
    - `player_highlight`: 推し選手の活躍まとめ
 
 【生のニュース一覧】:
-{json.dumps(raw_articles, ensure_ascii=False)}
+{json.dumps(ai_input, ensure_ascii=False)}
 """
 
     response_schema = {
@@ -229,15 +271,16 @@ def main():
 
     for league, keywords in WATCHLIST.items():
         raw = fetch_rss_articles(keywords)
+        url_to_rss_img = {a["link"]: a["rss_img"] for a in raw if a.get("rss_img")}
         curated_cards = curate_with_gemini(league, keywords, raw)
 
         for card in curated_cards:
             t_hash = generate_topic_hash(league, card["matched_targets"], card["category"], card["title"])
 
-            # 統合された元記事URLから掲載画像（OGP）を探索して取得
             image_url = None
-            for src in card.get("sources", [])[:2]:
-                image_url = extract_og_image(src.get("url", ""))
+            for src in card.get("sources", [])[:3]:
+                src_url = src.get("url", "")
+                image_url = extract_og_image(src_url, url_to_rss_img.get(src_url))
                 if image_url:
                     break
 
