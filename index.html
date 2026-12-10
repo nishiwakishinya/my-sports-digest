@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Sports Digest | 有限スポーツまとめ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Noto Sans JP', sans-serif; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen pb-16">
+
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+    <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-black text-sm">SD</div>
+        <div>
+          <h1 class="font-bold text-sm leading-tight">My Sports Digest</h1>
+          <p id="date-label" class="text-[11px] text-slate-500">読み込み中...</p>
+        </div>
+      </div>
+      <span id="unread-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-600 text-white">未読 0件</span>
+    </div>
+    <div class="max-w-2xl mx-auto px-4 pb-2">
+      <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+        <div id="progress-bar" class="h-full bg-blue-600 transition-all duration-300" style="width: 0%"></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-2xl mx-auto px-4 pt-4 space-y-4">
+    <div id="category-tabs" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
+    <section id="unread-section" class="space-y-3"></section>
+    <section id="complete-banner" class="hidden bg-white border-2 border-emerald-500 rounded-2xl p-6 text-center shadow-sm">
+      <div class="text-3xl mb-2">🎉</div>
+      <h2 class="font-black text-lg text-slate-900">今日のキャッチアップ完了！</h2>
+      <p class="text-xs text-slate-500 mt-1">登録中の15チーム・34選手の最新情報はすべて確認済みです。アプリを閉じて大丈夫です。</p>
+    </section>
+    <section id="read-wrapper" class="hidden pt-4 border-t border-slate-200 space-y-3">
+      <h3 class="text-xs font-bold text-slate-400">既読済み</h3>
+      <div id="read-section" class="space-y-3 opacity-75"></div>
+    </section>
+  </main>
+
+  <script>
+    // ▼ ここにご自身のSupabaseのURLとanon(public)キーを貼り付けてください
+    const SUPABASE_URL = "https://dndvxwgrswzprwveouxw.supabase.co";
+    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRuZHZ4d2dyc3d6cHJ3dmVvdXh3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4ODQ3NTAsImV4cCI6MjExMjQ2MDc1MH0.W203NAxDxRZZ_npYPkMMXtpVRckOaCljDkZOZntE0So";
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const CATEGORIES = {
+      all: { label: "すべて", badge: "", border: "border-l-slate-300" },
+      score: { label: "🏆 試合結果", badge: "bg-emerald-50 text-emerald-700 border-emerald-200", border: "border-l-emerald-500" },
+      transfer: { label: "🔁 移籍・契約", badge: "bg-purple-50 text-purple-700 border-purple-200", border: "border-l-purple-500" },
+      injury: { label: "🩹 怪我・離脱", badge: "bg-amber-50 text-amber-800 border-amber-200", border: "border-l-amber-500" },
+      incident: { label: "🚨 重大トラブル", badge: "bg-rose-50 text-rose-700 border-rose-200", border: "border-l-rose-600" },
+      news: { label: "📰 ニュース", badge: "bg-sky-50 text-sky-700 border-sky-200", border: "border-l-sky-500" }
+    };
+
+    const EDITION_LABELS = {
+      morning: "朝 6:00",
+      afternoon: "昼 15:00",
+      night: "夜 21:30"
+    };
+
+    let items = [];
+    let selectedCategory = "all";
+    let readIds = new Set(JSON.parse(localStorage.getItem("sd_read_ids") || "[]"));
+
+    async function loadDigests() {
+      const today = new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
+      document.getElementById("date-label").textContent = today;
+
+      const { data, error } = await db
+        .from("daily_digests")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(40);
+
+      if (error) {
+        console.error(error);
+        document.getElementById("unread-section").innerHTML = `<p class="text-sm text-rose-600 p-4 bg-white rounded-xl">データの読み込みに失敗しました。SupabaseのURLとキーを確認してください。</p>`;
+        return;
+      }
+      items = data || [];
+      render();
+    }
+
+    function toggleRead(id) {
+      if (readIds.has(id)) readIds.delete(id);
+      else readIds.add(id);
+      localStorage.setItem("sd_read_ids", JSON.stringify([...readIds]));
+      render();
+    }
+
+    function render() {
+      const tabsEl = document.getElementById("category-tabs");
+      tabsEl.innerHTML = Object.entries(CATEGORIES).map(([key, cfg]) => {
+        const active = selectedCategory === key;
+        return `<button onclick="selectedCategory='${key}';render()" class="px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border ${active ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-600 border-slate-200"}">${cfg.label}</button>`;
+      }).join("");
+
+      const filtered = items.filter(i => selectedCategory === "all" || i.category === selectedCategory);
+      const unread = filtered.filter(i => !readIds.has(i.id));
+      const read = filtered.filter(i => readIds.has(i.id));
+
+      const totalUnread = items.filter(i => !readIds.has(i.id)).length;
+      document.getElementById("unread-badge").textContent = `未読 ${totalUnread}件`;
+      const pct = items.length ? Math.round(((items.length - totalUnread) / items.length) * 100) : 100;
+      document.getElementById("progress-bar").style.width = `${pct}%`;
+
+      document.getElementById("unread-section").innerHTML = unread.map(item => createCardHTML(item, false)).join("");
+      document.getElementById("complete-banner").classList.toggle("hidden", totalUnread > 0 || items.length === 0);
+
+      const readWrapper = document.getElementById("read-wrapper");
+      readWrapper.classList.toggle("hidden", read.length === 0);
+      document.getElementById("read-section").innerHTML = read.map(item => createCardHTML(item, true)).join("");
+    }
+
+    function createCardHTML(item, isRead) {
+      const cat = CATEGORIES[item.category] || CATEGORIES.news;
+      const editionText = EDITION_LABELS[item.edition] || item.edition;
+      const targetsHTML = (item.matched_targets || []).map(t => `<span class="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px] font-bold">#${t}</span>`).join(" ");
+      const pointsHTML = (item.summary_points || []).map(p => `<li class="flex gap-2"><span class="text-blue-500 font-bold">•</span><span>${p}</span></li>`).join("");
+      const sourcesHTML = (item.sources || []).map(s => `<a href="${s.url}" target="_blank" rel="noopener" class="underline hover:text-slate-900">${s.media}</a>`).join(" / ");
+
+      let scoreBox = "";
+      if (item.category === "score" && item.score_data && item.score_data.home_team) {
+        const s = item.score_data;
+        scoreBox = `
+          <div class="my-2.5 p-3 bg-slate-50 rounded-xl border border-slate-200">
+            <div class="flex items-center justify-between font-black text-sm">
+              <span>${s.home_team}</span>
+              <span class="text-base px-2.5 py-0.5 bg-white rounded-lg border border-slate-200">${s.home_score} - ${s.away_score}</span>
+              <span>${s.away_team}</span>
+            </div>
+            ${s.player_highlight ? `<p class="text-xs text-emerald-700 font-bold mt-2 pt-2 border-t border-slate-200">★ ${s.player_highlight}</p>` : ""}
+          </div>`;
+      }
+
+      return `
+        <article class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 border-l-4 ${cat.border}">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${!isRead ? `<span class="w-2 h-2 rounded-full bg-blue-600"></span>` : ""}
+              <span class="px-2 py-0.5 rounded-md text-[11px] font-bold border ${cat.badge}">${cat.label}</span>
+              <span class="text-[11px] text-slate-400 font-medium">${editionText} 配信</span>
+            </div>
+            <button onclick="toggleRead('${item.id}')" class="px-2.5 py-1 rounded-lg text-xs font-bold ${isRead ? "bg-slate-100 text-slate-500" : "bg-blue-50 text-blue-700 hover:bg-blue-100"}">
+              ${isRead ? "未読に戻す" : "✓ 確認済みにする"}
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-1 mb-2">${targetsHTML}</div>
+          <h2 class="font-bold text-base leading-snug mb-2">${item.title}</h2>
+          ${scoreBox}
+          <ul class="text-xs text-slate-600 space-y-1.5 leading-relaxed mb-3">${pointsHTML}</ul>
+          <div class="text-[11px] text-slate-400 flex items-center justify-between pt-2 border-t border-slate-100">
+            <span>情報源: ${sourcesHTML}</span>
+          </div>
+        </article>`;
+    }
+
+    loadDigests();
+  </script>
+</body>
+</html>
