@@ -1,4 +1,5 @@
 import os
+import time
 import json
 import hashlib
 import urllib.parse
@@ -136,16 +137,28 @@ def curate_with_gemini(league: str, keywords: list[str], raw_articles: list[dict
         }
     }
 
-    res = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=response_schema,
-            temperature=0.2
-        )
-    )
-    return json.loads(res.text)
+    # 混雑(503)時に待機＆別モデルへ自動切り替えして完走させる
+    models_to_try = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"]
+    last_err = None
+
+    for idx, model_name in enumerate(models_to_try):
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=response_schema,
+                    temperature=0.2
+                )
+            )
+            return json.loads(res.text)
+        except Exception as e:
+            last_err = e
+            print(f"[{league}] {model_name} failed (attempt {idx+1}): {e}")
+            time.sleep(10)
+
+    raise last_err
 
 def main():
     jst = timezone(timedelta(hours=9))
@@ -171,6 +184,8 @@ def main():
                 "score_data": card.get("score_data"),
                 "sources": card["sources"]
             }, on_conflict="digest_date,topic_hash").execute()
+
+        time.sleep(2)
 
 if __name__ == "__main__":
     main()
