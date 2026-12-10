@@ -1,0 +1,176 @@
+import os
+import json
+import hashlib
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+import feedparser
+from google import genai
+from google.genai import types
+from supabase import create_client, Client
+
+GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+SUPABASE_URL = os.environ["SUPABASE_URL"]
+SUPABASE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+
+client = genai.Client(api_key=GEMINI_API_KEY)
+supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+# 全15チーム・34選手ホワイトリスト
+WATCHLIST = {
+    "bleague": [
+        "シーホース三河", "西田優大", "ダバンテ・ガードナー",
+        "仙台89ERS", "ネイサン・クレイマン", "シェーファーアヴィ幸樹", "ジャレット・カルバー",
+        "琉球ゴールデンキングス", "ジャック・クーリー", "デイビッド・ヌワバ"
+    ],
+    "nba": [
+        "レイカーズ 八村塁", "レブロン・ジェームズ",
+        "ウォリアーズ", "ステフィン・カリー",
+        "河村勇輝", "ジャ・モラント", "トレイ・ヤング"
+    ],
+    "npb": [
+        "中日ドラゴンズ", "髙橋宏斗", "金丸夢斗", "岡林勇希", "石川昂弥",
+        "ソフトバンクホークス", "柳田悠岐", "森下翔太", "周東佑京", "近藤健介"
+    ],
+    "jleague": [
+        "川崎フロンターレ", "伊藤達哉", "山本悠樹",
+        "柏レイソル", "久保藤次郎", "山之内佑成",
+        "名古屋グランパス", "小屋松知哉"
+    ],
+    "world_soccer": [
+        "マンチェスター・シティ", "ハーランド", "ライアン・シェルキ",
+        "リヴァプール", "サラー", "マック・アリスター",
+        "クリスタル・パレス", "鎌田大地", "冨安健洋",
+        "FCバルセロナ", "ペドリ", "フレンキー・デ・ヨング",
+        "レアル・ソシエダ", "オヤルサバル", "久保建英"
+    ]
+}
+
+def get_current_edition(jst_now: datetime) -> str:
+    hour = jst_now.hour
+    if hour < 11:
+        return "morning"    # 朝 6:00 枠
+    elif hour < 18:
+        return "afternoon"  # 昼 15:00 枠
+    else:
+        return "night"      # 夜 21:30 枠
+
+def generate_topic_hash(league: str, targets: list[str], category: str, title: str) -> str:
+    sorted_targets = "_".join(sorted(targets))
+    raw_key = f"{league}:{category}:{sorted_targets}:{title[:15]}"
+    return hashlib.md5(raw_key.encode("utf-8")).hexdigest()
+
+def fetch_rss_articles(keywords: list[str]) -> list[dict]:
+    articles = []
+    for i in range(0, len(keywords), 5):
+        chunk = keywords[i:i+5]
+        query = " OR ".join(f'"{k}"' for k in chunk) + " when:1d"
+        encoded_q = urllib.parse.quote(query)
+        rss_url = f"https://news.google.com/rss/search?q={encoded_q}&hl=ja&gl=JP&ceid=JP:ja"
+        feed = feedparser.parse(rss_url)
+        for entry in feed.entries[:15]:
+            articles.append({
+                "title": entry.title,
+                "link": entry.link,
+                "source": entry.source.title if hasattr(entry, "source") else "News"
+            })
+    return articles
+
+def curate_with_gemini(league: str, keywords: list[str], raw_articles: list[dict]) -> list[dict]:
+    if not raw_articles:
+        return []
+
+    prompt = f"""
+あなたはユーザー専用のスポーツ編集者です。
+以下のニュース一覧から、指定された【推しチーム・選手】に直接関係する重要情報だけを抽出し、有限ダイジェスト用のカードデータを作成してください。
+
+【対象ジャンル】: {league}
+【推しチーム・選手リスト】: {", ".join(keywords)}
+
+【編集・分類ルール】:
+1. 推しリストと無関係な記事は完全に除外する。
+2. 同じ話題を報じる複数メディアの記事は「1つのカード」に統合し、sources配列にまとめる。
+3. 1ジャンルあたり最大3〜4件に厳選する。
+4. 記事の内容に応じて category を以下の5つから必ず1つ選ぶ：
+   - "score": 試合結果・勝敗・個人スタッツの報告
+   - "transfer": 移籍・トレード・FA・契約獲得/退団の噂や発表
+   - "injury": 怪我・負傷・登録抹消・体調不良・リハビリ情報
+   - "incident": 不祥事・規約違反・出場停止処分・監督解任など重大トラブル
+   - "news": 上記以外の一般的なニュース（契約更改、コメント、記録達成など）
+5. summary_points には事実ベースの簡潔な3行要約（配列3要素）を入れる。試合結果の場合は score_data も埋める。
+
+【生のニュース一覧】:
+{json.dumps(raw_articles, ensure_ascii=False)}
+"""
+
+    response_schema = {
+        "type": "ARRAY",
+        "items": {
+            "type": "OBJECT",
+            "properties": {
+                "category": {"type": "STRING", "enum": ["score", "transfer", "injury", "incident", "news"]},
+                "matched_targets": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "title": {"type": "STRING"},
+                "summary_points": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "score_data": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "home_team": {"type": "STRING"},
+                        "away_team": {"type": "STRING"},
+                        "home_score": {"type": "STRING"},
+                        "away_score": {"type": "STRING"},
+                        "player_highlight": {"type": "STRING"}
+                    }
+                },
+                "sources": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "media": {"type": "STRING"},
+                            "url": {"type": "STRING"}
+                        }
+                    }
+                }
+            },
+            "required": ["category", "matched_targets", "title", "summary_points", "sources"]
+        }
+    }
+
+    res = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=response_schema,
+            temperature=0.2
+        )
+    )
+    return json.loads(res.text)
+
+def main():
+    jst = timezone(timedelta(hours=9))
+    now_jst = datetime.now(jst)
+    today_str = now_jst.strftime("%Y-%m-%d")
+    edition = get_current_edition(now_jst)
+
+    for league, keywords in WATCHLIST.items():
+        raw = fetch_rss_articles(keywords)
+        curated_cards = curate_with_gemini(league, keywords, raw)
+
+        for card in curated_cards:
+            t_hash = generate_topic_hash(league, card["matched_targets"], card["category"], card["title"])
+            supabase.table("daily_digests").upsert({
+                "digest_date": today_str,
+                "edition": edition,
+                "topic_hash": t_hash,
+                "league": league,
+                "category": card["category"],
+                "matched_targets": card["matched_targets"],
+                "title": card["title"],
+                "summary_points": card["summary_points"],
+                "score_data": card.get("score_data"),
+                "sources": card["sources"]
+            }, on_conflict="digest_date,topic_hash").execute()
+
+if __name__ == "__main__":
+    main()
