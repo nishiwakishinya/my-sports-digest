@@ -3,169 +3,285 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>My Sports Digest | 有限スポーツまとめ</title>
+  <title>MY SPORTS DIGEST | 有限スポーツ速報</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet">
   <style>
-    body { font-family: 'Noto Sans JP', sans-serif; }
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Noto+Sans+JP:wght@400;500;700;900&display=swap');
+    body { font-family: 'Inter', 'Noto Sans JP', sans-serif; background-color: #090d16; color: #f1f5f9; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    details > summary { list-style: none; }
+    details > summary::-webkit-details-marker { display: none; }
   </style>
 </head>
-<body class="bg-slate-50 text-slate-900 min-h-screen pb-16">
+<body class="min-h-screen pb-16">
 
-  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-    <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
-      <div class="flex items-center gap-2.5">
-        <div class="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-black text-sm">SD</div>
+  <!-- ヘッダー -->
+  <header class="sticky top-0 z-30 bg-[#090d16]/90 backdrop-blur-md border-b border-slate-800">
+    <div class="max-w-3xl mx-auto px-4 pt-4 pb-2">
+      <div class="flex items-center justify-between mb-3">
         <div>
-          <h1 class="font-bold text-sm leading-tight">My Sports Digest</h1>
-          <p id="date-label" class="text-[11px] text-slate-500">読み込み中...</p>
+          <span class="text-[11px] font-bold tracking-widest text-emerald-400 uppercase">Finite Sports Digest</span>
+          <h1 class="text-xl font-black tracking-tight text-white">MY SPORTS DIGEST</h1>
+        </div>
+        <div class="flex items-center gap-2">
+          <input type="date" id="datePicker" class="bg-slate-800/90 text-slate-200 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-700 focus:outline-none focus:border-emerald-500" />
         </div>
       </div>
-      <span id="unread-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-600 text-white">未読 0件</span>
-    </div>
-    <div class="max-w-2xl mx-auto px-4 pb-2">
-      <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-        <div id="progress-bar" class="h-full bg-blue-600 transition-all duration-300" style="width: 0%"></div>
+
+      <!-- 配信枠（朝・昼・夜・すべて） -->
+      <div class="flex items-center justify-between gap-2 pb-2 text-xs">
+        <div class="flex bg-slate-900 p-1 rounded-lg border border-slate-800" id="editionTabs">
+          <button data-edition="all" class="edition-btn px-2.5 py-1 rounded-md font-bold bg-slate-700 text-white">本日すべて</button>
+          <button data-edition="morning" class="edition-btn px-2.5 py-1 rounded-md font-semibold text-slate-400 hover:text-white">朝刊 6:00</button>
+          <button data-edition="afternoon" class="edition-btn px-2.5 py-1 rounded-md font-semibold text-slate-400 hover:text-white">昼刊 15:00</button>
+          <button data-edition="night" class="edition-btn px-2.5 py-1 rounded-md font-semibold text-slate-400 hover:text-white">夜刊 21:30</button>
+        </div>
+        <span id="cardCounter" class="text-slate-400 font-semibold">読込中...</span>
       </div>
+
+      <!-- 5ジャンル切替タブ -->
+      <nav class="flex gap-1.5 overflow-x-auto no-scrollbar pt-1 pb-1" id="leagueTabs">
+        <button data-league="all" class="league-btn whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-500 text-slate-950">すべて</button>
+        <button data-league="bleague" class="league-btn whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-800/80 text-slate-300 hover:bg-slate-700">Bリーグ</button>
+        <button data-league="nba" class="league-btn whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-800/80 text-slate-300 hover:bg-slate-700">NBA</button>
+        <button data-league="npb" class="league-btn whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-800/80 text-slate-300 hover:bg-slate-700">プロ野球</button>
+        <button data-league="jleague" class="league-btn whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-800/80 text-slate-300 hover:bg-slate-700">Jリーグ</button>
+        <button data-league="world_soccer" class="league-btn whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-800/80 text-slate-300 hover:bg-slate-700">海外サッカー</button>
+      </nav>
     </div>
   </header>
 
-  <main class="max-w-2xl mx-auto px-4 pt-4 space-y-4">
-    <div id="category-tabs" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
-    <section id="unread-section" class="space-y-3"></section>
-    <section id="complete-banner" class="hidden bg-white border-2 border-emerald-500 rounded-2xl p-6 text-center shadow-sm">
-      <div class="text-3xl mb-2">🎉</div>
-      <h2 class="font-black text-lg text-slate-900">今日のキャッチアップ完了！</h2>
-      <p class="text-xs text-slate-500 mt-1">登録中の15チーム・34選手の最新情報はすべて確認済みです。アプリを閉じて大丈夫です。</p>
-    </section>
-    <section id="read-wrapper" class="hidden pt-4 border-t border-slate-200 space-y-3">
-      <h3 class="text-xs font-bold text-slate-400">既読済み</h3>
-      <div id="read-section" class="space-y-3 opacity-75"></div>
-    </section>
+  <!-- メインフィード -->
+  <main class="max-w-3xl mx-auto px-4 pt-5">
+    <div id="digestFeed" class="space-y-4"></div>
+
+    <!-- 有限終了バナー -->
+    <div id="endBanner" class="hidden mt-10 mb-6 p-6 rounded-2xl bg-slate-900/70 border border-slate-800 text-center">
+      <div class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-emerald-500/10 text-emerald-400 mb-2 font-black">✓</div>
+      <p class="text-sm font-bold text-slate-200">本日のダイジェストは以上です</p>
+      <p class="text-xs text-slate-400 mt-1">推しチーム・選手の最新情報はこれで全てキャッチアップできました。</p>
+    </div>
   </main>
 
   <script>
-    // ▼ ここにご自身のSupabaseのURLとanon(public)キーを貼り付けてください
+    // ▼▼▼ 必ずご自身のSupabase URLとanonキーに書き換えてください ▼▼▼
     const SUPABASE_URL = "https://dndvxwgrswzprwveouxw.supabase.co";
-    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRuZHZ4d2dyc3d6cHJ3dmVvdXh3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4ODQ3NTAsImV4cCI6MjExMjQ2MDc1MH0.W203NAxDxRZZ_npYPkMMXtpVRckOaCljDkZOZntE0So";
-    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+    // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
-    const CATEGORIES = {
-      all: { label: "すべて", badge: "", border: "border-l-slate-300" },
-      score: { label: "🏆 試合結果", badge: "bg-emerald-50 text-emerald-700 border-emerald-200", border: "border-l-emerald-500" },
-      transfer: { label: "🔁 移籍・契約", badge: "bg-purple-50 text-purple-700 border-purple-200", border: "border-l-purple-500" },
-      injury: { label: "🩹 怪我・離脱", badge: "bg-amber-50 text-amber-800 border-amber-200", border: "border-l-amber-500" },
-      incident: { label: "🚨 重大トラブル", badge: "bg-rose-50 text-rose-700 border-rose-200", border: "border-l-rose-600" },
-      news: { label: "📰 ニュース", badge: "bg-sky-50 text-sky-700 border-sky-200", border: "border-l-sky-500" }
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const LEAGUE_LABELS = {
+      bleague: { name: "B.LEAGUE", color: "text-amber-400 border-amber-500/30 bg-amber-500/10" },
+      nba: { name: "NBA", color: "text-orange-400 border-orange-500/30 bg-orange-500/10" },
+      npb: { name: "NPB プロ野球", color: "text-sky-400 border-sky-500/30 bg-sky-500/10" },
+      jleague: { name: "J.LEAGUE", color: "text-emerald-400 border-emerald-500/30 bg-emerald-500/10" },
+      world_soccer: { name: "WORLD SOCCER", color: "text-indigo-400 border-indigo-500/30 bg-indigo-500/10" }
     };
 
-    const EDITION_LABELS = {
-      morning: "朝 6:00",
-      afternoon: "昼 15:00",
-      night: "夜 21:30"
+    const CATEGORY_STYLES = {
+      score:    { badge: "試合結果", cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40", border: "border-slate-800" },
+      transfer: { badge: "移籍・契約", cls: "bg-purple-500/20 text-purple-300 border-purple-500/40", border: "border-purple-900/50" },
+      injury:   { badge: "怪我・離脱", cls: "bg-amber-500/20 text-amber-300 border-amber-500/40", border: "border-amber-900/50" },
+      incident: { badge: "重要・処分", cls: "bg-rose-500/20 text-rose-300 border-rose-500/40", border: "border-rose-900/60" },
+      news:     { badge: "トピック", cls: "bg-slate-700/60 text-slate-300 border-slate-600", border: "border-slate-800" }
     };
 
-    let items = [];
-    let selectedCategory = "all";
-    let readIds = new Set(JSON.parse(localStorage.getItem("sd_read_ids") || "[]"));
+    let allRecords = [];
+    let selectedLeague = "all";
+    let selectedEdition = "all";
 
-    async function loadDigests() {
-      const today = new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
-      document.getElementById("date-label").textContent = today;
+    const todayJST = new Date(Date.now() + 9 * 3600 * 1000).toISOString().split("T")[0];
+    const datePicker = document.getElementById("datePicker");
+    datePicker.value = todayJST;
 
-      const { data, error } = await db
+    async function loadDigests(dateStr) {
+      document.getElementById("cardCounter").textContent = "取得中...";
+      const { data, error } = await sb
         .from("daily_digests")
         .select("*")
-        .order("created_at", { ascending: false })
-        .limit(40);
+        .eq("digest_date", dateStr)
+        .order("created_at", { ascending: false });
 
       if (error) {
-        console.error(error);
-        document.getElementById("unread-section").innerHTML = `<p class="text-sm text-rose-600 p-4 bg-white rounded-xl">データの読み込みに失敗しました。SupabaseのURLとキーを確認してください。</p>`;
+        document.getElementById("digestFeed").innerHTML = `<div class="p-4 rounded-xl bg-rose-950/50 border border-rose-800 text-xs text-rose-300">データ取得エラー: ${error.message}</div>`;
         return;
       }
-      items = data || [];
-      render();
+      allRecords = data || [];
+      renderCards();
     }
 
-    function toggleRead(id) {
-      if (readIds.has(id)) readIds.delete(id);
-      else readIds.add(id);
-      localStorage.setItem("sd_read_ids", JSON.stringify([...readIds]));
-      render();
-    }
+    function renderScoreDetails(sd) {
+      if (!sd || (!sd.home_team && !sd.away_team)) return "";
 
-    function render() {
-      const tabsEl = document.getElementById("category-tabs");
-      tabsEl.innerHTML = Object.entries(CATEGORIES).map(([key, cfg]) => {
-        const active = selectedCategory === key;
-        return `<button onclick="selectedCategory='${key}';render()" class="px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border ${active ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-600 border-slate-200"}">${cfg.label}</button>`;
-      }).join("");
+      const periodHtml = (sd.period_scores && sd.period_scores.length > 0)
+        ? `<div class="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-slate-800/80 text-[11px] text-slate-300">
+             ${sd.period_scores.map(p => `<span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700/80 font-mono">${p}</span>`).join("")}
+           </div>`
+        : "";
 
-      const filtered = items.filter(i => selectedCategory === "all" || i.category === selectedCategory);
-      const unread = filtered.filter(i => !readIds.has(i.id));
-      const read = filtered.filter(i => readIds.has(i.id));
+      const scoringHtml = (sd.scoring_plays && sd.scoring_plays.length > 0)
+        ? `<div class="mt-3">
+             <div class="text-[11px] font-bold text-emerald-400 mb-1">⚽️⚾️ 得点経過・得点シーン</div>
+             <ul class="space-y-1 text-xs text-slate-200 pl-2 border-l-2 border-emerald-500/40">
+               ${sd.scoring_plays.map(s => `<li>${s}</li>`).join("")}
+             </ul>
+           </div>`
+        : "";
 
-      const totalUnread = items.filter(i => !readIds.has(i.id)).length;
-      document.getElementById("unread-badge").textContent = `未読 ${totalUnread}件`;
-      const pct = items.length ? Math.round(((items.length - totalUnread) / items.length) * 100) : 100;
-      document.getElementById("progress-bar").style.width = `${pct}%`;
+      const boxScoreHtml = (sd.box_score && sd.box_score.length > 0)
+        ? `<div class="mt-3 overflow-x-auto">
+             <div class="text-[11px] font-bold text-amber-400 mb-1">🏀 主要選手ボックススコア</div>
+             <table class="w-full text-left text-xs border-collapse bg-slate-950/70 rounded-lg overflow-hidden">
+               <thead>
+                 <tr class="border-b border-slate-800 text-[11px] text-slate-400 bg-slate-900/90">
+                   <th class="py-1.5 px-2.5">選手</th>
+                   <th class="py-1.5 px-2 text-right">PTS</th>
+                   <th class="py-1.5 px-2 text-right">REB</th>
+                   <th class="py-1.5 px-2 text-right">AST</th>
+                   <th class="py-1.5 px-2 text-right">FG</th>
+                 </tr>
+               </thead>
+               <tbody class="divide-y divide-slate-800/60 font-mono text-[11px]">
+                 ${sd.box_score.map(b => `
+                   <tr>
+                     <td class="py-1.5 px-2.5 font-sans font-bold text-slate-200">${b.player || "-"}</td>
+                     <td class="py-1.5 px-2 text-right text-emerald-300 font-bold">${b.pts || "-"}</td>
+                     <td class="py-1.5 px-2 text-right text-slate-300">${b.reb || "-"}</td>
+                     <td class="py-1.5 px-2 text-right text-slate-300">${b.ast || "-"}</td>
+                     <td class="py-1.5 px-2 text-right text-slate-400">${b.fg || "-"}</td>
+                   </tr>
+                 `).join("")}
+               </tbody>
+             </table>
+           </div>`
+        : "";
 
-      document.getElementById("unread-section").innerHTML = unread.map(item => createCardHTML(item, false)).join("");
-      document.getElementById("complete-banner").classList.toggle("hidden", totalUnread > 0 || items.length === 0);
+      const lineupHtml = (sd.starting_lineup && sd.starting_lineup.length > 0)
+        ? `<div class="mt-3">
+             <div class="text-[11px] font-bold text-sky-400 mb-1">📋 スタメン</div>
+             <div class="flex flex-wrap gap-1 text-[11px] text-slate-300">
+               ${sd.starting_lineup.map(st => `<span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">${st}</span>`).join("")}
+             </div>
+           </div>`
+        : "";
 
-      const readWrapper = document.getElementById("read-wrapper");
-      readWrapper.classList.toggle("hidden", read.length === 0);
-      document.getElementById("read-section").innerHTML = read.map(item => createCardHTML(item, true)).join("");
-    }
+      const subsHtml = (sd.substitutions && sd.substitutions.length > 0)
+        ? `<div class="mt-3">
+             <div class="text-[11px] font-bold text-purple-400 mb-1">🔄 交代選手</div>
+             <ul class="space-y-0.5 text-[11px] text-slate-300">
+               ${sd.substitutions.map(sub => `<li>・${sub}</li>`).join("")}
+             </ul>
+           </div>`
+        : "";
 
-    function createCardHTML(item, isRead) {
-      const cat = CATEGORIES[item.category] || CATEGORIES.news;
-      const editionText = EDITION_LABELS[item.edition] || item.edition;
-      const targetsHTML = (item.matched_targets || []).map(t => `<span class="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px] font-bold">#${t}</span>`).join(" ");
-      const pointsHTML = (item.summary_points || []).map(p => `<li class="flex gap-2"><span class="text-blue-500 font-bold">•</span><span>${p}</span></li>`).join("");
-      const sourcesHTML = (item.sources || []).map(s => `<a href="${s.url}" target="_blank" rel="noopener" class="underline hover:text-slate-900">${s.media}</a>`).join(" / ");
-
-      let scoreBox = "";
-      if (item.category === "score" && item.score_data && item.score_data.home_team) {
-        const s = item.score_data;
-        scoreBox = `
-          <div class="my-2.5 p-3 bg-slate-50 rounded-xl border border-slate-200">
-            <div class="flex items-center justify-between font-black text-sm">
-              <span>${s.home_team}</span>
-              <span class="text-base px-2.5 py-0.5 bg-white rounded-lg border border-slate-200">${s.home_score} - ${s.away_score}</span>
-              <span>${s.away_team}</span>
-            </div>
-            ${s.player_highlight ? `<p class="text-xs text-emerald-700 font-bold mt-2 pt-2 border-t border-slate-200">★ ${s.player_highlight}</p>` : ""}
-          </div>`;
-      }
+      const hasExtraDetails = scoringHtml || boxScoreHtml || lineupHtml || subsHtml;
 
       return `
-        <article class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 border-l-4 ${cat.border}">
-          <div class="flex items-center justify-between gap-2 mb-2">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              ${!isRead ? `<span class="w-2 h-2 rounded-full bg-blue-600"></span>` : ""}
-              <span class="px-2 py-0.5 rounded-md text-[11px] font-bold border ${cat.badge}">${cat.label}</span>
-              <span class="text-[11px] text-slate-400 font-medium">${editionText} 配信</span>
-            </div>
-            <button onclick="toggleRead('${item.id}')" class="px-2.5 py-1 rounded-lg text-xs font-bold ${isRead ? "bg-slate-100 text-slate-500" : "bg-blue-50 text-blue-700 hover:bg-blue-100"}">
-              ${isRead ? "未読に戻す" : "✓ 確認済みにする"}
-            </button>
+        <div class="mb-3 p-3 rounded-xl bg-slate-950/90 border border-slate-800">
+          <div class="flex items-center justify-between text-xs font-bold">
+            <span class="text-slate-200">${sd.home_team || ""}</span>
+            <span class="px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-black text-sm tracking-wider">
+              ${sd.home_score ?? "-"} - ${sd.away_score ?? "-"}
+            </span>
+            <span class="text-slate-200">${sd.away_team || ""}</span>
           </div>
-          <div class="flex flex-wrap gap-1 mb-2">${targetsHTML}</div>
-          <h2 class="font-bold text-base leading-snug mb-2">${item.title}</h2>
-          ${scoreBox}
-          <ul class="text-xs text-slate-600 space-y-1.5 leading-relaxed mb-3">${pointsHTML}</ul>
-          <div class="text-[11px] text-slate-400 flex items-center justify-between pt-2 border-t border-slate-100">
-            <span>情報源: ${sourcesHTML}</span>
-          </div>
-        </article>`;
+          ${periodHtml}
+          ${sd.player_highlight ? `<div class="mt-2 text-[11px] text-amber-300 font-medium">★ ${sd.player_highlight}</div>` : ""}
+          ${hasExtraDetails ? `
+            <details class="mt-2.5 pt-2 border-t border-slate-800/80" open>
+              <summary class="cursor-pointer text-[11px] font-bold text-slate-400 hover:text-emerald-400 select-none">
+                ▼ 試合詳細（得点シーン・スタメン・交代・スタッツ）を表示 / 閉じる
+              </summary>
+              <div class="pt-1">
+                ${scoringHtml}
+                ${boxScoreHtml}
+                ${lineupHtml}
+                ${subsHtml}
+              </div>
+            </details>
+          ` : ""}
+        </div>
+      `;
     }
 
-    loadDigests();
+    function renderCards() {
+      const feed = document.getElementById("digestFeed");
+      const endBanner = document.getElementById("endBanner");
+
+      const filtered = allRecords.filter(r => {
+        const leagueOk = selectedLeague === "all" || r.league === selectedLeague;
+        const editionOk = selectedEdition === "all" || r.edition === selectedEdition;
+        return leagueOk && editionOk;
+      });
+
+      document.getElementById("cardCounter").textContent = `全 ${filtered.length} 件のダイジェスト`;
+
+      if (filtered.length === 0) {
+        feed.innerHTML = `<div class="p-8 rounded-2xl bg-slate-900/50 border border-slate-800/80 text-center text-xs text-slate-400">該当する条件のダイジェストはまだありません。</div>`;
+        endBanner.classList.add("hidden");
+        return;
+      }
+
+      feed.innerHTML = filtered.map(item => {
+        const lg = LEAGUE_LABELS[item.league] || { name: item.league, color: "text-slate-400 border-slate-700 bg-slate-800" };
+        const cat = CATEGORY_STYLES[item.category] || CATEGORY_STYLES.news;
+        const targetsHtml = (item.matched_targets || []).map(t => `<span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300">#${t}</span>`).join(" ");
+        const pointsHtml = (item.summary_points || []).map(pt => `<li class="flex items-start gap-2"><span class="text-emerald-400 mt-1 text-[10px]">●</span><span>${pt}</span></li>`).join("");
+        const sourcesHtml = (item.sources || []).map(s => `<a href="${s.url}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-md bg-slate-800/90 hover:bg-slate-700 text-sky-300 border border-slate-700/70 transition">${s.media} ↗</a>`).join(" ");
+        const scoreHtml = renderScoreDetails(item.score_data);
+
+        return `
+          <article class="p-4 sm:p-5 rounded-2xl bg-slate-900/90 border ${cat.border} shadow-lg">
+            <div class="flex flex-wrap items-center gap-1.5 mb-2.5">
+              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded border ${lg.color}">${lg.name}</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded border ${cat.cls}">${cat.badge}</span>
+              ${targetsHtml}
+            </div>
+            <h2 class="text-base sm:text-lg font-bold text-white leading-snug mb-3">${item.title}</h2>
+            ${scoreHtml}
+            <ul class="space-y-1.5 text-xs sm:text-sm text-slate-300 leading-relaxed mb-4">
+              ${pointsHtml}
+            </ul>
+            <div class="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap gap-1.5">${sourcesHtml}</div>
+              <span class="text-[10px] text-slate-500 uppercase font-semibold">${item.edition} edition</span>
+            </div>
+          </article>
+        `;
+      }).join("");
+
+      endBanner.classList.remove("hidden");
+    }
+
+    document.getElementById("leagueTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest(".league-btn");
+      if (!btn) return;
+      selectedLeague = btn.dataset.league;
+      document.querySelectorAll(".league-btn").forEach(b => {
+        b.className = b === btn
+          ? "league-btn whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-500 text-slate-950"
+          : "league-btn whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-800/80 text-slate-300 hover:bg-slate-700";
+      });
+      renderCards();
+    });
+
+    document.getElementById("editionTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest(".edition-btn");
+      if (!btn) return;
+      selectedEdition = btn.dataset.edition;
+      document.querySelectorAll(".edition-btn").forEach(b => {
+        b.className = b === btn
+          ? "edition-btn px-2.5 py-1 rounded-md font-bold bg-slate-700 text-white"
+          : "edition-btn px-2.5 py-1 rounded-md font-semibold text-slate-400 hover:text-white";
+      });
+      renderCards();
+    });
+
+    datePicker.addEventListener("change", (e) => loadDigests(e.target.value));
+    loadDigests(todayJST);
   </script>
 </body>
 </html>
