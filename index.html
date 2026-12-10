@@ -18,11 +18,14 @@
 <body class="min-h-screen pb-16">
 
   <!-- ヘッダー -->
-  <header class="sticky top-0 z-30 bg-[#090d16]/90 backdrop-blur-md border-b border-slate-800">
+  <header class="sticky top-0 z-30 bg-[#090d16]/95 backdrop-blur-md border-b border-slate-800">
     <div class="max-w-3xl mx-auto px-4 pt-4 pb-2">
       <div class="flex items-center justify-between mb-3">
         <div>
-          <span class="text-[11px] font-bold tracking-widest text-emerald-400 uppercase">Finite Sports Digest</span>
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] font-bold tracking-widest text-emerald-400 uppercase">Finite Sports Digest</span>
+            <span id="unreadBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500 text-slate-950">未読 0件</span>
+          </div>
           <h1 class="text-xl font-black tracking-tight text-white">MY SPORTS DIGEST</h1>
         </div>
         <div class="flex items-center gap-2">
@@ -30,15 +33,23 @@
         </div>
       </div>
 
-      <!-- 配信枠（朝・昼・夜・すべて） -->
-      <div class="flex items-center justify-between gap-2 pb-2 text-xs">
+      <!-- 配信枠（朝・昼・夜・すべて）＋ 未読フィルタ -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2 text-xs">
         <div class="flex bg-slate-900 p-1 rounded-lg border border-slate-800" id="editionTabs">
           <button data-edition="all" class="edition-btn px-2.5 py-1 rounded-md font-bold bg-slate-700 text-white">本日すべて</button>
           <button data-edition="morning" class="edition-btn px-2.5 py-1 rounded-md font-semibold text-slate-400 hover:text-white">朝刊 6:00</button>
           <button data-edition="afternoon" class="edition-btn px-2.5 py-1 rounded-md font-semibold text-slate-400 hover:text-white">昼刊 15:00</button>
           <button data-edition="night" class="edition-btn px-2.5 py-1 rounded-md font-semibold text-slate-400 hover:text-white">夜刊 21:30</button>
         </div>
-        <span id="cardCounter" class="text-slate-400 font-semibold">読込中...</span>
+
+        <div class="flex items-center gap-1.5">
+          <button id="unreadOnlyBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800/90 text-slate-300 border border-slate-700 hover:border-emerald-500/60 transition">
+            未読のみ
+          </button>
+          <button id="markAllReadBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800/90 text-slate-400 hover:text-white border border-slate-700 transition">
+            すべて既読
+          </button>
+        </div>
       </div>
 
       <!-- 5ジャンル切替タブ -->
@@ -54,7 +65,11 @@
   </header>
 
   <!-- メインフィード -->
-  <main class="max-w-3xl mx-auto px-4 pt-5">
+  <main class="max-w-3xl mx-auto px-4 pt-4">
+    <div class="flex items-center justify-between mb-3 text-xs text-slate-400">
+      <span id="cardCounter" class="font-semibold">読込中...</span>
+    </div>
+
     <div id="digestFeed" class="space-y-4"></div>
 
     <!-- 有限終了バナー -->
@@ -68,10 +83,11 @@
   <script>
     // ▼▼▼ 必ずご自身のSupabase URLとanonキーに書き換えてください ▼▼▼
     const SUPABASE_URL = "https://dndvxwgrswzprwveouxw.supabase.co";
-    const SUPABASE_ANON_KEY = "sb_publishable_7iuS89yn3zifk71OyVPkBA_MYfsHixc";
+    const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
     // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const STORAGE_KEY = "my_sports_digest_read_ids_v1";
 
     const LEAGUE_LABELS = {
       bleague: { name: "B.LEAGUE", color: "text-amber-400 border-amber-500/30 bg-amber-500/10" },
@@ -92,6 +108,34 @@
     let allRecords = [];
     let selectedLeague = "all";
     let selectedEdition = "all";
+    let unreadOnly = false;
+
+    function getReadSet() {
+      try {
+        return new Set(JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"));
+      } catch {
+        return new Set();
+      }
+    }
+
+    function saveReadSet(set) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify([...set]));
+    }
+
+    function getItemKey(item) {
+      return item.topic_hash || String(item.id);
+    }
+
+    window.toggleReadStatus = function(key) {
+      const readSet = getReadSet();
+      if (readSet.has(key)) {
+        readSet.delete(key);
+      } else {
+        readSet.add(key);
+      }
+      saveReadSet(readSet);
+      renderCards();
+    };
 
     const todayJST = new Date(Date.now() + 9 * 3600 * 1000).toISOString().split("T")[0];
     const datePicker = document.getElementById("datePicker");
@@ -210,35 +254,57 @@
     function renderCards() {
       const feed = document.getElementById("digestFeed");
       const endBanner = document.getElementById("endBanner");
+      const readSet = getReadSet();
+
+      // 全体の未読件数バッジ更新
+      const totalUnread = allRecords.filter(r => !readSet.has(getItemKey(r))).length;
+      const badgeEl = document.getElementById("unreadBadge");
+      badgeEl.textContent = `未読 ${totalUnread}件`;
+      badgeEl.className = totalUnread > 0
+        ? "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500 text-slate-950"
+        : "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400";
 
       const filtered = allRecords.filter(r => {
         const leagueOk = selectedLeague === "all" || r.league === selectedLeague;
         const editionOk = selectedEdition === "all" || r.edition === selectedEdition;
-        return leagueOk && editionOk;
+        const readOk = !unreadOnly || !readSet.has(getItemKey(r));
+        return leagueOk && editionOk && readOk;
       });
 
-      document.getElementById("cardCounter").textContent = `全 ${filtered.length} 件のダイジェスト`;
+      document.getElementById("cardCounter").textContent = `表示中 ${filtered.length} 件（全 ${allRecords.length} 件）`;
 
       if (filtered.length === 0) {
-        feed.innerHTML = `<div class="p-8 rounded-2xl bg-slate-900/50 border border-slate-800/80 text-center text-xs text-slate-400">該当する条件のダイジェストはまだありません。</div>`;
+        feed.innerHTML = `<div class="p-8 rounded-2xl bg-slate-900/50 border border-slate-800/80 text-center text-xs text-slate-400">${unreadOnly ? "未読のダイジェストはありません。すべて既読です！" : "該当する条件のダイジェストはまだありません。"}</div>`;
         endBanner.classList.add("hidden");
         return;
       }
 
       feed.innerHTML = filtered.map(item => {
+        const key = getItemKey(item);
+        const isRead = readSet.has(key);
         const lg = LEAGUE_LABELS[item.league] || { name: item.league, color: "text-slate-400 border-slate-700 bg-slate-800" };
         const cat = CATEGORY_STYLES[item.category] || CATEGORY_STYLES.news;
         const targetsHtml = (item.matched_targets || []).map(t => `<span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300">#${t}</span>`).join(" ");
         const pointsHtml = (item.summary_points || []).map(pt => `<li class="flex items-start gap-2"><span class="text-emerald-400 mt-1 text-[10px]">●</span><span>${pt}</span></li>`).join("");
-        const sourcesHtml = (item.sources || []).map(s => `<a href="${s.url}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-md bg-slate-800/90 hover:bg-slate-700 text-sky-300 border border-slate-700/70 transition">${s.media} ↗</a>`).join(" ");
+        const sourcesHtml = (item.sources || []).map(s => `<a href="${s.url}" target="_blank" rel="noopener noreferrer" onclick="if(!getReadSet().has('${key}')) toggleReadStatus('${key}')" class="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-md bg-slate-800/90 hover:bg-slate-700 text-sky-300 border border-slate-700/70 transition">${s.media} ↗</a>`).join(" ");
         const scoreHtml = renderScoreDetails(item.score_data);
 
+        const cardOpacity = isRead ? "opacity-65 bg-slate-900/50" : "bg-slate-900/95 shadow-lg";
+        const readBtnHtml = isRead
+          ? `<button onclick="toggleReadStatus('${key}')" class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-800 text-slate-400 border border-slate-700 hover:text-white transition">✓ 既読</button>`
+          : `<button onclick="toggleReadStatus('${key}')" class="inline-flex items-center gap-1.5 text-[11px] font-extrabold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/50 hover:bg-emerald-500/25 transition"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>未読</button>`;
+
         return `
-          <article class="p-4 sm:p-5 rounded-2xl bg-slate-900/90 border ${cat.border} shadow-lg">
-            <div class="flex flex-wrap items-center gap-1.5 mb-2.5">
-              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded border ${lg.color}">${lg.name}</span>
-              <span class="text-[10px] font-bold px-2 py-0.5 rounded border ${cat.cls}">${cat.badge}</span>
-              ${targetsHtml}
+          <article class="p-4 sm:p-5 rounded-2xl border ${cat.border} ${cardOpacity} transition-all">
+            <div class="flex items-start justify-between gap-2 mb-2.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[10px] font-extrabold px-2 py-0.5 rounded border ${lg.color}">${lg.name}</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded border ${cat.cls}">${cat.badge}</span>
+                ${targetsHtml}
+              </div>
+              <div class="shrink-0">
+                ${readBtnHtml}
+              </div>
             </div>
             <h2 class="text-base sm:text-lg font-bold text-white leading-snug mb-3">${item.title}</h2>
             ${scoreHtml}
@@ -277,6 +343,21 @@
           ? "edition-btn px-2.5 py-1 rounded-md font-bold bg-slate-700 text-white"
           : "edition-btn px-2.5 py-1 rounded-md font-semibold text-slate-400 hover:text-white";
       });
+      renderCards();
+    });
+
+    document.getElementById("unreadOnlyBtn").addEventListener("click", (e) => {
+      unreadOnly = !unreadOnly;
+      e.currentTarget.className = unreadOnly
+        ? "px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-500 text-slate-950 border border-emerald-400 transition"
+        : "px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800/90 text-slate-300 border border-slate-700 hover:border-emerald-500/60 transition";
+      renderCards();
+    });
+
+    document.getElementById("markAllReadBtn").addEventListener("click", () => {
+      const readSet = getReadSet();
+      allRecords.forEach(r => readSet.add(getItemKey(r)));
+      saveReadSet(readSet);
       renderCards();
     });
 
