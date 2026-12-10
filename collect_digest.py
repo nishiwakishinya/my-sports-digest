@@ -6,6 +6,7 @@ import hashlib
 import urllib.parse
 import urllib.request
 import http.cookiejar
+from datetime import datetime, timedelta, timezone
 import feedparser
 from google import genai
 from google.genai import types
@@ -91,7 +92,6 @@ def extract_og_image(article_url: str, fallback_img: str | None = None) -> str |
             final_url = resp.geturl()
             html = resp.read(200000).decode("utf-8", errors="ignore")
 
-        # Googleニュースの中間ページに留まっている場合、ページ内の元記事URLを探して再取得
         if "news.google.com" in final_url:
             m_redirect = re.search(r'data-n-au=["\'](https?://[^"\']+)["\']', html)
             if not m_redirect:
@@ -130,7 +130,6 @@ def fetch_rss_articles(keywords: list[str]) -> list[dict]:
             raw_summary = getattr(entry, "summary", "")
             snippet = clean_html(raw_summary)
 
-            # RSS内のimgタグやmedia_contentから画像候補を拾う
             rss_img = None
             if hasattr(entry, "media_content") and entry.media_content:
                 rss_img = entry.media_content[0].get("url")
@@ -152,7 +151,6 @@ def curate_with_gemini(league: str, keywords: list[str], raw_articles: list[dict
     if not raw_articles:
         return []
 
-    # AIへ渡す軽量リスト（トークン節約）
     ai_input = [
         {"title": a["title"], "snippet": a["snippet"], "link": a["link"], "source": a["source"]}
         for a in raw_articles
@@ -240,68 +238,3 @@ def curate_with_gemini(league: str, keywords: list[str], raw_articles: list[dict
             "required": ["category", "matched_targets", "title", "summary_points", "sources"]
         }
     }
-
-    models_to_try = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"]
-    last_err = None
-
-    for idx, model_name in enumerate(models_to_try):
-        try:
-            res = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=response_schema,
-                    temperature=0.2
-                )
-            )
-            return json.loads(res.text)
-        except Exception as e:
-            last_err = e
-            print(f"[{league}] {model_name} failed (attempt {idx+1}): {e}")
-            time.sleep(10)
-
-    raise last_err
-
-def main():
-    jst = timezone(timedelta(hours=9))
-    now_jst = datetime.now(jst)
-    today_str = now_jst.strftime("%Y-%m-%d")
-    edition = get_current_edition(now_jst)
-
-    for league, keywords in WATCHLIST.items():
-        raw = fetch_rss_articles(keywords)
-        url_to_rss_img = {a["link"]: a["rss_img"] for a in raw if a.get("rss_img")}
-        curated_cards = curate_with_gemini(league, keywords, raw)
-
-        for card in curated_cards:
-            t_hash = generate_topic_hash(league, card["matched_targets"], card["category"], card["title"])
-
-            image_url = None
-            for src in card.get("sources", [])[:3]:
-                src_url = src.get("url", "")
-                image_url = extract_og_image(src_url, url_to_rss_img.get(src_url))
-                if image_url:
-                    break
-
-            score_payload = card.get("score_data") or {}
-            if image_url:
-                score_payload["image_url"] = image_url
-
-            supabase.table("daily_digests").upsert({
-                "digest_date": today_str,
-                "edition": edition,
-                "topic_hash": t_hash,
-                "league": league,
-                "category": card["category"],
-                "matched_targets": card["matched_targets"],
-                "title": card["title"],
-                "summary_points": card["summary_points"],
-                "score_data": score_payload if score_payload else None,
-                "sources": card["sources"]
-            }, on_conflict="digest_date,topic_hash").execute()
-
-        time.sleep(2)
-
-if __name__ == "__main__":
-    main()
