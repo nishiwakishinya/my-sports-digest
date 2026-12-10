@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import json
 import hashlib
@@ -49,16 +50,19 @@ WATCHLIST = {
 def get_current_edition(jst_now: datetime) -> str:
     hour = jst_now.hour
     if hour < 11:
-        return "morning"    # 朝 6:00 枠
+        return "morning"
     elif hour < 18:
-        return "afternoon"  # 昼 15:00 枠
+        return "afternoon"
     else:
-        return "night"      # 夜 21:30 枠
+        return "night"
 
 def generate_topic_hash(league: str, targets: list[str], category: str, title: str) -> str:
     sorted_targets = "_".join(sorted(targets))
     raw_key = f"{league}:{category}:{sorted_targets}:{title[:15]}"
     return hashlib.md5(raw_key.encode("utf-8")).hexdigest()
+
+def clean_html(raw_html: str) -> str:
+    return re.sub(r"<[^>]+>", " ", raw_html or "").strip()
 
 def fetch_rss_articles(keywords: list[str]) -> list[dict]:
     articles = []
@@ -69,8 +73,10 @@ def fetch_rss_articles(keywords: list[str]) -> list[dict]:
         rss_url = f"https://news.google.com/rss/search?q={encoded_q}&hl=ja&gl=JP&ceid=JP:ja"
         feed = feedparser.parse(rss_url)
         for entry in feed.entries[:15]:
+            snippet = clean_html(getattr(entry, "summary", ""))
             articles.append({
                 "title": entry.title,
+                "snippet": snippet[:400],
                 "link": entry.link,
                 "source": entry.source.title if hasattr(entry, "source") else "News"
             })
@@ -91,13 +97,22 @@ def curate_with_gemini(league: str, keywords: list[str], raw_articles: list[dict
 1. 推しリストと無関係な記事は完全に除外する。
 2. 同じ話題を報じる複数メディアの記事は「1つのカード」に統合し、sources配列にまとめる。
 3. 1ジャンルあたり最大3〜4件に厳選する。
-4. 記事の内容に応じて category を以下の5つから必ず1つ選ぶ：
+4. category は以下の5つから必ず1つ選ぶ：
    - "score": 試合結果・勝敗・個人スタッツの報告
    - "transfer": 移籍・トレード・FA・契約獲得/退団の噂や発表
    - "injury": 怪我・負傷・登録抹消・体調不良・リハビリ情報
    - "incident": 不祥事・規約違反・出場停止処分・監督解任など重大トラブル
    - "news": 上記以外の一般的なニュース（契約更改、コメント、記録達成など）
-5. summary_points には事実ベースの簡潔な3行要約（配列3要素）を入れる。試合結果の場合は score_data も埋める。
+5. summary_points には事実ベースの簡潔な3行要約（配列3要素）を入れる。
+6. **category が "score"（試合結果）の場合の重要指示**：
+   記事タイトルやスニペットから読み取れる試合詳細を `score_data` に可能な限り詳しく格納すること（推測や捏造は厳禁。記事に記載がない配列は空配列 `[]` にする）：
+   - `home_team` / `away_team` / `home_score` / `away_score`: チーム名と最終スコア
+   - `period_scores`: クォーター別や前後半・イニング別の経過（例: `["1Q: 22-18", "2Q: 25-24", ...]` や `["前半: 1-0", "後半: 2-1"]`）
+   - `scoring_plays`: 得点選手・得点時間・得点シーンの詳細（例: `["前半23分 久保建英（右サイドからカットインし左足シュート）", "3回裏 岡林勇希（右中間へ適時三塁打）"]`）
+   - `starting_lineup`: 判明しているスタメン選手一覧（例: `["GK: ...", "DF: ...", "MF: 久保建英", ...]` や `["1番(中) 岡林", ...]`）
+   - `substitutions`: 交代選手情報（例: `["後半28分 OUT 久保建英 → IN バレネチェア"]`）
+   - `box_score`: バスケットボール（bleague / nba）の場合の主要選手ボックススコア配列（`player`, `pts`, `reb`, `ast`, `fg` を格納）
+   - `player_highlight`: 推し選手の活躍まとめ
 
 【生のニュース一覧】:
 {json.dumps(raw_articles, ensure_ascii=False)}
@@ -119,6 +134,23 @@ def curate_with_gemini(league: str, keywords: list[str], raw_articles: list[dict
                         "away_team": {"type": "STRING"},
                         "home_score": {"type": "STRING"},
                         "away_score": {"type": "STRING"},
+                        "period_scores": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        "scoring_plays": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        "starting_lineup": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        "substitutions": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        "box_score": {
+                            "type": "ARRAY",
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "player": {"type": "STRING"},
+                                    "pts": {"type": "STRING"},
+                                    "reb": {"type": "STRING"},
+                                    "ast": {"type": "STRING"},
+                                    "fg": {"type": "STRING"}
+                                }
+                            }
+                        },
                         "player_highlight": {"type": "STRING"}
                     }
                 },
@@ -137,7 +169,6 @@ def curate_with_gemini(league: str, keywords: list[str], raw_articles: list[dict
         }
     }
 
-    # 混雑(503)時に待機＆別モデルへ自動切り替えして完走させる
     models_to_try = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"]
     last_err = None
 
