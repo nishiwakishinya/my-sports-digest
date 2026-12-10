@@ -4,7 +4,7 @@ import time
 import json
 import hashlib
 import urllib.parse
-from datetime import datetime, timedelta, timezone
+import urllib.request
 import feedparser
 from google import genai
 from google.genai import types
@@ -64,6 +64,36 @@ def generate_topic_hash(league: str, targets: list[str], category: str, title: s
 def clean_html(raw_html: str) -> str:
     return re.sub(r"<[^>]+>", " ", raw_html or "").strip()
 
+def extract_og_image(article_url: str) -> str | None:
+    """記事URL（Googleニュースのリダイレクト先を含む）から og:image を抽出する"""
+    if not article_url:
+        return None
+    try:
+        req = urllib.request.Request(
+            article_url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            }
+        )
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            html = resp.read(150000).decode("utf-8", errors="ignore")
+
+        patterns = [
+            r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
+            r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)["\']'
+        ]
+        for pat in patterns:
+            m = re.search(pat, html, re.IGNORECASE)
+            if m:
+                img_url = m.group(1).strip()
+                # Googleニュースのデフォルトロゴやアイコンは除外
+                if img_url.startswith("http") and "googleusercontent.com" not in img_url and "gstatic.com" not in img_url:
+                    return img_url
+    except Exception:
+        pass
+    return None
+
 def fetch_rss_articles(keywords: list[str]) -> list[dict]:
     articles = []
     for i in range(0, len(keywords), 5):
@@ -109,8 +139,8 @@ def curate_with_gemini(league: str, keywords: list[str], raw_articles: list[dict
    - `home_team` / `away_team` / `home_score` / `away_score`: チーム名と最終スコア
    - `period_scores`: クォーター別や前後半・イニング別の経過（例: `["1Q: 22-18", "2Q: 25-24", ...]` や `["前半: 1-0", "後半: 2-1"]`）
    - `scoring_plays`: 得点選手・得点時間・得点シーンの詳細（例: `["前半23分 久保建英（右サイドからカットインし左足シュート）", "3回裏 岡林勇希（右中間へ適時三塁打）"]`）
-   - `starting_lineup`: 判明しているスタメン選手一覧（例: `["GK: ...", "DF: ...", "MF: 久保建英", ...]` や `["1番(中) 岡林", ...]`）
-   - `substitutions`: 交代選手情報（例: `["後半28分 OUT 久保建英 → IN バレネチェア"]`）
+   - `starting_lineup`: 判明しているスタメン選手一覧
+   - `substitutions`: 交代選手情報
    - `box_score`: バスケットボール（bleague / nba）の場合の主要選手ボックススコア配列（`player`, `pts`, `reb`, `ast`, `fg` を格納）
    - `player_highlight`: 推し選手の活躍まとめ
 
@@ -203,6 +233,18 @@ def main():
 
         for card in curated_cards:
             t_hash = generate_topic_hash(league, card["matched_targets"], card["category"], card["title"])
+
+            # 統合された元記事URLから掲載画像（OGP）を探索して取得
+            image_url = None
+            for src in card.get("sources", [])[:2]:
+                image_url = extract_og_image(src.get("url", ""))
+                if image_url:
+                    break
+
+            score_payload = card.get("score_data") or {}
+            if image_url:
+                score_payload["image_url"] = image_url
+
             supabase.table("daily_digests").upsert({
                 "digest_date": today_str,
                 "edition": edition,
@@ -212,7 +254,7 @@ def main():
                 "matched_targets": card["matched_targets"],
                 "title": card["title"],
                 "summary_points": card["summary_points"],
-                "score_data": card.get("score_data"),
+                "score_data": score_payload if score_payload else None,
                 "sources": card["sources"]
             }, on_conflict="digest_date,topic_hash").execute()
 
