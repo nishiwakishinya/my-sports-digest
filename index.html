@@ -80,10 +80,15 @@
     </div>
   </main>
 
+  <!-- 写真拡大モーダル -->
+  <div id="imageModal" onclick="this.classList.add('hidden')" class="hidden fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 cursor-zoom-out">
+    <img id="modalImg" src="" alt="" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl border border-slate-700 object-contain" />
+  </div>
+
   <script>
     // ▼▼▼ 必ずご自身のSupabase URLとanonキーに書き換えてください ▼▼▼
     const SUPABASE_URL = "https://dndvxwgrswzprwveouxw.supabase.co";
-    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRuZHZ4d2dyc3d6cHJ3dmVvdXh3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4ODQ3NTAsImV4cCI6MjExMjQ2MDc1MH0.W203NAxDxRZZ_npYPkMMXtpVRckOaCljDkZOZntE0So";
+    const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
     // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -135,6 +140,12 @@
       }
       saveReadSet(readSet);
       renderCards();
+    };
+
+    window.openImageModal = function(url) {
+      const modal = document.getElementById("imageModal");
+      document.getElementById("modalImg").src = url;
+      modal.classList.remove("hidden");
     };
 
     const todayJST = new Date(Date.now() + 9 * 3600 * 1000).toISOString().split("T")[0];
@@ -256,7 +267,6 @@
       const endBanner = document.getElementById("endBanner");
       const readSet = getReadSet();
 
-      // 全体の未読件数バッジ更新
       const totalUnread = allRecords.filter(r => !readSet.has(getItemKey(r))).length;
       const badgeEl = document.getElementById("unreadBadge");
       badgeEl.textContent = `未読 ${totalUnread}件`;
@@ -289,6 +299,14 @@
         const sourcesHtml = (item.sources || []).map(s => `<a href="${s.url}" target="_blank" rel="noopener noreferrer" onclick="if(!getReadSet().has('${key}')) toggleReadStatus('${key}')" class="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-md bg-slate-800/90 hover:bg-slate-700 text-sky-300 border border-slate-700/70 transition">${s.media} ↗</a>`).join(" ");
         const scoreHtml = renderScoreDetails(item.score_data);
 
+        // タイムライン上で見出し横に並べるプレビュー写真サムネイル（タップで拡大）
+        const imageUrl = item.score_data && item.score_data.image_url;
+        const thumbHtml = imageUrl
+          ? `<button type="button" onclick="openImageModal('${imageUrl.replace(/'/g, "\\'")}')" class="shrink-0 w-24 h-20 sm:w-32 sm:h-24 rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950 relative group cursor-zoom-in">
+               <img src="${imageUrl}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.style.display='none'" class="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-200" />
+             </button>`
+          : "";
+
         const cardOpacity = isRead ? "opacity-65 bg-slate-900/50" : "bg-slate-900/95 shadow-lg";
         const readBtnHtml = isRead
           ? `<button onclick="toggleReadStatus('${key}')" class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-800 text-slate-400 border border-slate-700 hover:text-white transition">✓ 既読</button>`
@@ -306,7 +324,13 @@
                 ${readBtnHtml}
               </div>
             </div>
-            <h2 class="text-base sm:text-lg font-bold text-white leading-snug mb-3">${item.title}</h2>
+
+            <!-- 見出し ＋ 右側写真プレビュー -->
+            <div class="flex items-start justify-between gap-3 mb-3">
+              <h2 class="text-base sm:text-lg font-bold text-white leading-snug flex-1">${item.title}</h2>
+              ${thumbHtml}
+            </div>
+
             ${scoreHtml}
             <ul class="space-y-1.5 text-xs sm:text-sm text-slate-300 leading-relaxed mb-4">
               ${pointsHtml}
